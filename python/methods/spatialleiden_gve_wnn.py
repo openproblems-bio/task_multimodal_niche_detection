@@ -49,7 +49,7 @@ parser.add_argument("--spatial_graph", default="knn", choices=["knn", "delaunay"
                     help="knn / delaunay / radius: segmented cells (e.g. Xenium); grid: Visium (6) or square bins (4, 8).")
 parser.add_argument("--spatial_n_neighbors", type=int, default=12, help="For knn and grid.")
 parser.add_argument("--spatial_radius", type=float, default=None, help="For radius.")
-parser.add_argument("--spatial_weight", type=float, default=1.0,
+parser.add_argument("--spatial_weight", type=float, default=0.5,
                     help="Weight of the spatial layer relative to the expression layer (= 1); 0 = no spatial layer.")
 parser.add_argument("--n_clusters", type=int, default=10, help="Number of niches; 0 = use the two resolutions.")
 parser.add_argument("--resolution_wnn", type=float, default=0.5, help="Only with --n_clusters 0.")
