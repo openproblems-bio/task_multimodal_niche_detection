@@ -87,6 +87,11 @@ def dense(X):
   return np.asarray(X.toarray() if sp.issparse(X) else X, dtype=np.float32)
 
 
+def counts(table):
+  """The counts, which are in layers['counts'] (as in the kidney crop) or else in X."""
+  return dense(table.layers["counts"] if "counts" in table.layers else table.X)
+
+
 def pcs(X, n_comp):
   X = StandardScaler().fit_transform(X).clip(-10, 10)
   n_comp = int(min(n_comp, X.shape[1] - 1, X.shape[0] - 1))
@@ -127,11 +132,11 @@ print("Preprocessing", flush=True)
 mods = {}
 for modality in modalities:
   if modality == "rna":
-    X = dense(rna.X)
+    X = counts(rna)
     X = np.log1p(X / np.maximum(X.sum(1, keepdims=True), 1) * 1e4)
     Z = pcs(X, args.n_pcs_rna)
   else:
-    X = np.clip(dense(match(sdata.tables[args.table_protein], rna).X), 0, None)
+    X = np.clip(counts(match(sdata.tables[args.table_protein], rna)), 0, None)
     X = np.log1p(X)
     if args.protein_norm == "clr":
       X = X - X.mean(1, keepdims=True)
@@ -159,16 +164,24 @@ if args.n_clusters == 0:
   resolutions = [args.resolution_wnn, args.resolution_spatial][:len(graphs)]
   label_pred = leiden(graphs, resolutions, weights)
 else:  # one shared resolution, bisection on a log scale
+  # the niche count is a step function of the resolution, so some counts are unreachable: keep the
+  # closest one seen and fall back to it once the bracket has collapsed
   lo, hi = 1e-5, 10.0
+  best = None
   for _ in range(50):
     r = np.sqrt(lo * hi)
     label_pred = leiden(graphs, [r] * len(graphs), weights)
     n = np.unique(label_pred).size
+    if best is None or abs(n - args.n_clusters) < best[0]:
+      best = (abs(n - args.n_clusters), r, n, label_pred)
     if n == args.n_clusters:
       break
     lo, hi = (lo, r) if n > args.n_clusters else (r, hi)
-  else:
-    raise RuntimeError(f"no resolution gives {args.n_clusters} niches (last: {n})")
+    if hi / lo < 1 + 1e-9:
+      break
+  if n != args.n_clusters:
+    _, r, n, label_pred = best
+    print(f"  warning: no resolution gives {args.n_clusters} niches; using the closest, {n}", flush=True)
   resolutions = [float(r)] * len(graphs)
 print(f"  {np.unique(label_pred).size} niches, resolutions {resolutions}", flush=True)
 print(f"  niche sizes: {np.bincount(label_pred).tolist()}", flush=True)
