@@ -2,10 +2,11 @@
 
 The input is built as in sedr.py: each modality is normalised, scaled and reduced to its own PCA
 block, every block is rescaled to the same total variance and the blocks are concatenated. That
-matrix is scNiche's expression view `X_data`. scNiche (https://github.com/ZJUFanLab/scNiche) adds two
-views computed over each cell's spatial nearest neighbours: the mean of their `X_data`
-(`X_data_nbr`) and their cell-type composition (`X_cn_norm`). It learns one embedding that fuses the
-views, and niches are k-means clusters of that embedding, as in scNiche's tutorials.
+matrix is scNiche's expression view `X_data`. scNiche (https://github.com/ZJUFanLab/scNiche) adds the mean
+`X_data` of each cell's spatial nearest neighbours as a second view (`X_data_nbr`), learns one
+embedding that fuses the views, and niches are k-means clusters of that embedding, as in scNiche's
+tutorials. scNiche's third view, the cell-type composition of the neighbours (`X_cn_norm`), is left
+out by default, because not every dataset has cell types: pass --celltype_key to add it.
 
 Needs the scniche312 conda env (envs/environment.scniche312.yaml). That env pins numpy 1.x, so it
 cannot read the zarr v3 SpatialData: its tables are first exported to h5ad by
@@ -31,6 +32,7 @@ sys.path = [p for p in sys.path if Path(p or ".").resolve() != Path(__file__).re
 import anndata as ad
 import numpy as np
 import pandas as pd
+import scanpy as sc
 import scipy.sparse as sp
 import scniche as sn
 import torch
@@ -49,6 +51,13 @@ parser.add_argument(
 )
 parser.add_argument("--output", default=f"output/python/{METHOD_ID}/prediction.anndata.zarr")
 parser.add_argument("--modalities", default="rna,protein", help="Comma-separated subset of: rna, protein.")
+parser.add_argument(
+  "--n_top_genes",
+  type=int,
+  default=2000,
+  help="RNA: keep only the most variable genes (scanpy's seurat_v3 flavor, as in SEDR's tutorials); "
+  "0 keeps all genes.",
+)
 parser.add_argument("--n_pcs_rna", type=int, default=50, help="PCs of the RNA block.")
 parser.add_argument("--n_pcs_protein", type=int, default=20, help="PCs of the protein block.")
 parser.add_argument(
@@ -59,9 +68,9 @@ parser.add_argument(
 )
 parser.add_argument(
   "--celltype_key",
-  default="cell_label",
-  help="obs column of the RNA table with the cell types, for the cell-type composition view. "
-  "Pass an empty string to leave that view out.",
+  default="",
+  help="obs column of the RNA table with the cell types, for the cell-type composition view, "
+  "e.g. cell_label. Empty (the default) leaves that view out.",
 )
 parser.add_argument("--n_clusters", type=int, default=10, help="Number of niches.")
 parser.add_argument("--epochs", type=int, default=100)
@@ -74,6 +83,15 @@ parser.add_argument(
 )
 parser.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
 args = parser.parse_args()
+
+
+def top_genes(counts, n_top):
+  """The columns of the n_top most variable genes in counts; all columns if there are no more than n_top."""
+  if not 0 < n_top < counts.shape[1]:
+    return slice(None)
+  hvg = sc.pp.highly_variable_genes(ad.AnnData(counts), flavor="seurat_v3", n_top_genes=n_top, inplace=False)
+  print(f"  rna: the {n_top} most variable of {counts.shape[1]} genes", flush=True)
+  return hvg["highly_variable"].to_numpy()
 
 sn.pp.set_seed()  # scNiche's fixed seed, 123
 
@@ -95,7 +113,10 @@ print("Building the expression view", flush=True)
 blocks = []
 for modality in modalities:
   table = ad.read_h5ad(Path(args.input) / f"{TABLES[modality]}.h5ad")[cells]
-  X = table.X.toarray() if sp.issparse(table.X) else np.asarray(table.X)
+  X = table.X  # the counts: see data_processors/export_tables.py
+  if modality == "rna":
+    X = X[:, top_genes(X, args.n_top_genes)]
+  X = X.toarray() if sp.issparse(X) else np.asarray(X)
   X = X.astype(np.float32)
   if modality == "rna":
     X = np.log1p(X / np.maximum(X.sum(1, keepdims=True), 1) * 1e4)

@@ -17,6 +17,7 @@ from pathlib import Path
 import anndata as ad
 import numpy as np
 import pandas as pd
+import scanpy as sc
 import scipy.sparse as sp
 import spatialdata as sd
 import torch
@@ -36,6 +37,13 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 parser.add_argument("--input", default="resources_test/common/kidney_multimodal/kidney.crop.spatialdata.zarr")
 parser.add_argument("--output", default=f"output/python/{METHOD_ID}/prediction.anndata.zarr")
 parser.add_argument("--modalities", default="rna,protein", help="Comma-separated subset of: rna, protein.")
+parser.add_argument(
+  "--n_top_genes",
+  type=int,
+  default=2000,
+  help="RNA: keep only the most variable genes (scanpy's seurat_v3 flavor, as in SEDR's tutorials); "
+  "0 keeps all genes.",
+)
 parser.add_argument("--n_pcs", type=int, default=30, help="PCs of the combined PCA.")
 parser.add_argument("--n_neighbors", type=int, default=12, help="Neighbours per cell in the spatial kNN graph.")
 parser.add_argument("--n_clusters", type=int, default=10, help="Number of niches.")
@@ -49,6 +57,15 @@ parser.add_argument(
 parser.add_argument("--seed", type=int, default=2023)
 parser.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
 args = parser.parse_args()
+
+
+def top_genes(counts, n_top):
+  """The columns of the n_top most variable genes in counts; all columns if there are no more than n_top."""
+  if not 0 < n_top < counts.shape[1]:
+    return slice(None)
+  hvg = sc.pp.highly_variable_genes(ad.AnnData(counts), flavor="seurat_v3", n_top_genes=n_top, inplace=False)
+  print(f"  rna: the {n_top} most variable of {counts.shape[1]} genes", flush=True)
+  return hvg["highly_variable"].to_numpy()
 
 
 def to_torch_sparse(m):
@@ -106,7 +123,11 @@ print("Building the SEDR input", flush=True)
 blocks = []
 for modality in modalities:
   table = sdata.tables[TABLES[modality]][cells]
-  X = table.X.toarray() if sp.issparse(table.X) else np.asarray(table.X)
+  # the counts are in layers['counts'] (as in the kidney crop) or else in X
+  X = table.layers["counts"] if "counts" in table.layers else table.X
+  if modality == "rna":
+    X = X[:, top_genes(X, args.n_top_genes)]
+  X = X.toarray() if sp.issparse(X) else np.asarray(X)
   X = X.astype(np.float32)
   if modality == "rna":
     X = np.log1p(X / np.maximum(X.sum(1, keepdims=True), 1) * 1e4)
