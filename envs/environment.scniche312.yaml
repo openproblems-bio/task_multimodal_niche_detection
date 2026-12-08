@@ -1,0 +1,73 @@
+# scNiche environment for macOS arm64 (CPU), Python 3.12. Built 2026-12-08.
+# Local counterpart to env/scniche.yaml in joseki/.../takano_2024_preprocessing (python 3.9,
+# dgl 1.1.0+cu113, GPU-only). This one runs on an Apple Silicon laptop with no CUDA.
+#
+#   conda env create -f environment.scniche312.yaml
+#   conda run -n scniche312 python -m pip install --no-deps git+https://github.com/ZJUFanLab/scNiche.git
+#   # then apply the numpy patch below, and:
+#   conda run -n scniche312 python -m ipykernel install --user --name scniche312 --display-name "Python (scNiche 3.12)"
+#
+# THIS ENV IS DELIBERATELY NUMPY 1.x. It cannot be merged with environment.lamin.yaml /
+# environment.SEDR313.yaml, and it does NOT carry their spatialdata 0.9.0 / zarr 3.4.2:
+#   scNiche -> dgl -> numpy<2.0   (upstream-enforced: dmlc/dgl issue #7468, PR #7478
+#                                  "[graphbolt] set numpy version<2.0")
+#   zarr>=3.2 and spatialdata>=0.6 -> numpy>=2
+#     (spatialdata pins multiscale-spatial-image==2.0.3 -> xarray-dataclass -> numpy>=2.0.0)
+# The two sides are mutually exclusive at every Python version: 3.13 has no dgl build at
+# all, 3.12 hits the numpy conflict, and <=3.11 cannot run spatialdata>=0.8 (py>=3.12).
+# Exchange data with the other envs as files (.h5ad), not by sharing a process.
+#
+# VERSION PAIRING IS LOAD-BEARING -- do not bump these independently:
+#   dgl 2.1.0 ships prebuilt graphbolt libs only for torch 2.0.0-2.2.1, so torch is
+#     pinned to 2.2.0 (the newest with both a cp312 macOS arm64 wheel and a matching
+#     libgraphbolt_pytorch_*.dylib). A newer torch gives:
+#     "FileNotFoundError: Cannot find DGL C++ graphbolt library ... libgraphbolt_pytorch_X.dylib"
+#   torchdata is pinned to 0.7.1: >=0.10 removed torchdata.datapipes (dgl needs it),
+#     and 0.9.0 needs torch>=2.4 (torch.utils._import_utils).
+#   torch 2.2.0 is compiled against numpy 1.x -> numpy 1.26.4. With numpy 2.x it raises
+#     "RuntimeError: Numpy is not available" / "_ARRAY_API not found".
+#   pyarrow<18 and setuptools<81 for the same numpy-1.x reason (pyarrow>=18 requires numpy>=2;
+#     xarray_schema, via spatialdata 0.4.0, still imports pkg_resources).
+#
+# UNDECLARED DEPENDENCIES added by hand: pydantic and pandas (imported by dgl.graphbolt
+# but absent from dgl's metadata), datashader (imported by spatialdata 0.4.0).
+#
+# scNiche is not on PyPI -- install from GitHub (v1.1.1, the latest release, Aug 2025).
+
+name: scniche312
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.12
+  - pip
+  - ipykernel=7.4.0
+  - pip:
+    # --- pairing is load-bearing, see header ---
+    - "numpy==1.26.4"
+    - "torch==2.2.0"
+    - "torchdata==0.7.1"
+    - "dgl==2.1.0"
+    # --- analysis stack (newest that still works on numpy 1.x) ---
+    - "scanpy==1.11.5"
+    - "squidpy==1.6.6"
+    - "anndata==0.12.19"
+    - "spatialdata==0.4.0"
+    - "zarr==2.18.7"
+    - "pandas==2.3.3"
+    - "scikit-learn==1.9.1"
+    - "scikit-misc==0.5.3"
+    - "leidenalg==0.12.0"
+    - "igraph==1.0.0"
+    # --- numpy-1.x ceilings / undeclared deps ---
+    - "pyarrow==17.0.0"
+    - "setuptools==80.10.2"
+    - "pydantic==2.14.4"
+    - "datashader==0.19.1"
+    # --- scNiche itself (not on PyPI) ---
+    - "git+https://github.com/ZJUFanLab/scNiche.git"
+
+# python 3.12.16. DGLBACKEND=pytorch is set by etc/conda/activate.d/scniche.sh and by the
+# registered kernelspec. Verified end-to-end: scNiche trained 20 epochs on CPU
+# (loss 22.28 -> 22.17), X_scniche embedding produced, kmeans recovered 3 niches.
