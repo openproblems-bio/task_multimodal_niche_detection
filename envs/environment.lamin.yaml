@@ -1,0 +1,48 @@
+# lamin infrastructure env (lamindb + spatialdata), macOS arm64, built 2026-12-07.
+#
+#   conda env create -f environment.lamin.yaml
+#   conda run -n lamin python -m ipykernel install --user --name lamin --display-name "Python (lamin)"
+#
+# ZARR v3: the whole stack is zarr-v3 native, not merely tolerant of it --
+#   spatialdata 0.9.0 requires zarr>=3, anndata 0.13.2 requires zarr>=3.1,
+#   ome-zarr 0.21.0 requires zarr>=3.0. Verified: SpatialData.write() produces a
+#   v3 store (zarr.json, not .zarray/.zgroup) and round-trips.
+#
+# DO NOT install lamindb[zarr-v2]: that extra pins zarr<3.0.0 and numcodecs<0.16,
+# which would downgrade zarr and break spatialdata.
+#
+# python=3.13 is required, not just preferred: spatialdata, zarr and anndata all
+# declare requires_python >=3.12. (Contrast environment.SEDR.yaml, pinned to 3.11,
+# which caps that env at spatialdata 0.7.3 / zarr 3.1.6.)
+#
+# The extras in "lamindb[aws,bionty]" emit a pip warning -- lamindb 2.x no longer
+# defines them, because lamindb_setup[aws] is a hard dependency and bionty arrives
+# via the default [full] extra. Both are installed regardless; the form is kept
+# because it is what the lamin docs show.
+#
+# Everything comes from pip: lamindb and its stack are not on conda-forge.
+# For an exact rebuild of all 211 packages use environment.lamin.lock.yaml instead.
+
+name: lamin
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.13
+  - pip
+  - pip:
+    # --- lamin ---
+    - "lamindb[aws,bionty]==2.13.0"
+    # --- spatial / zarr v3 stack ---
+    - "spatialdata==0.9.0"
+    - "zarr==3.4.2"
+    # --- notebook support ---
+    - "ipykernel==7.4.0"
+    - "jupyter-server==2.21.1"
+
+# Resolved transitively (recorded for reference, not pinned above):
+#   lamindb-core 2.13.0 | lamindb-setup 1.30.0 | bionty 2.6.0
+#   anndata 0.13.2 | ome-zarr 0.21.0 | dask 2026.11.0 | xarray 2026.12.0
+#   numpy 2.5.5 | pandas 3.1.2 | boto3 1.43.117 | s3fs 2026.9.0
+#   python 3.13.18

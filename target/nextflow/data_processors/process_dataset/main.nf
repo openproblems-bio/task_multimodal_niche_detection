@@ -3608,7 +3608,7 @@ meta = [
     "engine" : "docker",
     "output" : "target/nextflow/data_processors/process_dataset",
     "viash_version" : "0.9.7",
-    "git_commit" : "f841d137b14cf8dafb3505abb0a1c33e2ba4eec1",
+    "git_commit" : "ced42dd4cfa2ad3e058170c7f4ca3fd7547a77f7",
     "git_remote" : "https://github.com/openproblems-bio/task_multimodal_niche_detection"
   },
   "package_config" : {
