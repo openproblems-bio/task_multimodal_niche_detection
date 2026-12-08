@@ -1,0 +1,20 @@
+# Minimal env for spatialleiden_gve_wnn.py
+#   mamba env create -f spatialleiden_gve_wnn.environment.yml
+# Needs read access to the private HiDiHlabs repos (SSH key on GitHub).
+# gveleiden is compiled during pip install: cxx-compiler gives a C++17 compiler with OpenMP.
+# Lower bounds = versions the script was tested with.
+name: spatialleiden_gve_wnn
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - cxx-compiler
+  - pip
+  - pip:
+      - anndata>=0.13.2
+      - scanpy>=1.12
+      - muon>=0.2.1
+      - squidpy>=1.8.4
+      - git+ssh://git@github.com/HiDiHlabs/SpatialLeiden-gve.git@gveSL
+      - git+ssh://git@github.com/HiDiHlabs/gveleiden.git
