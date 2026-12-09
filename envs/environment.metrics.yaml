@@ -12,3 +12,4 @@ dependencies:
       - anndata>=0.13.2
       - spatialdata>=0.9.0
       - scikit-learn>=1.9.1
+      - matplotlib>=3.11.2  # celltype_composition_agreement --plots
