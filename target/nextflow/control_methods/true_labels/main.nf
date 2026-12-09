@@ -3489,7 +3489,7 @@ meta = [
     "engine" : "docker",
     "output" : "target/nextflow/control_methods/true_labels",
     "viash_version" : "0.9.7",
-    "git_commit" : "e51f0308872bbc6228467ddc99820d061480aac0",
+    "git_commit" : "b2680836163a36e025f4325f0241e27c39ce249b",
     "git_remote" : "https://github.com/openproblems-bio/task_multimodal_niche_detection"
   },
   "package_config" : {
