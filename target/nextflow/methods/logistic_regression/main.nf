@@ -3408,7 +3408,7 @@ meta = [
     "engine" : "docker",
     "output" : "target/nextflow/methods/logistic_regression",
     "viash_version" : "0.9.7",
-    "git_commit" : "50119478730f91ea92759be841df4f1cab6891b6",
+    "git_commit" : "a25b3d0cd97b3be293e90d93d1631091b146976b",
     "git_remote" : "https://github.com/openproblems-bio/task_multimodal_niche_detection"
   },
   "package_config" : {

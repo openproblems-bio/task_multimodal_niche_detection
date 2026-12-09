@@ -449,9 +449,9 @@ RUN pip install --upgrade pip && \
   pip install --upgrade --no-cache-dir "scikit-learn"
 
 LABEL org.opencontainers.image.description="Companion container for running component metrics accuracy"
-LABEL org.opencontainers.image.created="2026-12-09T22:21:46Z"
+LABEL org.opencontainers.image.created="2026-12-09T22:23:07Z"
 LABEL org.opencontainers.image.source="https://github.com/openproblems-bio/task_template"
-LABEL org.opencontainers.image.revision="50119478730f91ea92759be841df4f1cab6891b6"
+LABEL org.opencontainers.image.revision="a25b3d0cd97b3be293e90d93d1631091b146976b"
 LABEL org.opencontainers.image.version="build_main"
 
 VIASHDOCKER
