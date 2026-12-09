@@ -1,0 +1,503 @@
+---
+title: "Niches of SEDR, scNiche and SpatialLeiden: RNA and protein together vs each alone"
+format:
+  html:
+    embed-resources: true
+    fig-format: retina
+jupyter: sedr313
+execute:
+  warning: false
+---
+
+The niches of three methods, each run on RNA and protein together and on each modality alone. SEDR
+and scNiche take RNA and protein together in two versions: one PCA per modality (`sedr`,
+`scniche`), which their single-modality versions follow, or one PCA on the combined features
+(`*_combined`).
+
+|                   | RNA + protein           | RNA + protein, combined PCA | RNA only                    | protein only                    |
+|-------------------|-------------------------|-----------------------------|-----------------------------|---------------------------------|
+| **SEDR**          | `sedr`                  | `sedr_combined`             | `sedr_rna`                  | `sedr_protein`                  |
+| **scNiche**       | `scniche`               | `scniche_combined`          | `scniche_rna`               | `scniche_protein`               |
+| **SpatialLeiden** | `spatialleiden_gve_wnn` |                             | `spatialleiden_gve_wnn_rna` | `spatialleiden_gve_wnn_protein` |
+
+on three datasets:
+
+- **Kidney RCC** (`kidney_multimodal`): a crop of a 10x Xenium section of a renal cell carcinoma, with
+  RNA (405 genes) and protein (27 markers) measured in the same cells.
+- **Glioblastoma ZH1007nec and ZH8811Bbulk** (`greenwald2024_zh1007nec`, `greenwald2024_zh8811bbulk`;
+  Greenwald et al. 2024): 10x Visium spots (whole transcriptome) with CODEX protein (42 markers) from
+  a near-adjacent section, summed per spot.
+
+Run the benchmark first (`conda run -n SEDR313 python python/run_benchmark.py`), which writes the
+niches of SEDR and scNiche to `output/python/<dataset>/<method>/prediction.anndata.zarr`. SpatialLeiden
+is not part of that run: its niches were computed separately and copied to the same place.
+
+```{python}
+#| label: setup
+from pathlib import Path
+
+import anndata as ad
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+import spatialdata as sd
+from scipy.optimize import linear_sum_assignment
+from sklearn.metrics import adjusted_rand_score
+
+# paths are relative to the repository root, two levels up from this file
+ROOT = Path("../..")
+DATASETS = {
+  "kidney_multimodal": {
+    "path": "kidney_multimodal/kidney.crop.spatialdata.zarr",
+    "name": "Kidney RCC", "technology": "Xenium", "unit": "cells",
+  },
+  "greenwald2024_zh1007nec": {
+    "path": "greenwald2024_zh1007nec/greenwald2024_zh1007nec.spatialdata.zarr",
+    "name": "Glioblastoma ZH1007nec", "technology": "Visium + CODEX", "unit": "spots",
+  },
+  "greenwald2024_zh8811bbulk": {
+    "path": "greenwald2024_zh8811bbulk/greenwald2024_zh8811bbulk.spatialdata.zarr",
+    "name": "Glioblastoma ZH8811Bbulk", "technology": "Visium + CODEX", "unit": "spots",
+  },
+}
+
+# the inputs, and per method the id of its version for each input. None: no version for that input
+# (with one modality there is nothing to combine)
+INPUTS = ["RNA + protein", "RNA only", "protein only"]
+COLUMNS = {
+  "SEDR": ["sedr", "sedr_rna", "sedr_protein"],
+  "SEDR, combined PCA": ["sedr_combined", None, None],
+  "scNiche": ["scniche", "scniche_rna", "scniche_protein"],
+  "scNiche, combined PCA": ["scniche_combined", None, None],
+  "SpatialLeiden": ["spatialleiden_gve_wnn", "spatialleiden_gve_wnn_rna", "spatialleiden_gve_wnn_protein"],
+}
+# every method version, by input: RNA + protein first, then RNA only, then protein only
+METHODS = [ids[i] for i in range(len(INPUTS)) for ids in COLUMNS.values() if ids[i]]
+REFERENCE = "sedr"  # the niches of every method are matched to these, to colour them
+
+OTHER = "#e7e7e7"  # cells outside the niche shown in a panel, and cells without a ground-truth domain
+INK, INK_2 = "#191919", "#666666"
+plt.rcParams.update({"font.family": "sans-serif", "font.sans-serif": ["Helvetica", "Arial", "DejaVu Sans"]})
+
+
+# the ground truth: the spatial domains annotated on the tissue (pathology), one per cell
+GROUND_TRUTH = "spatial_domain"
+UNLABELLED = {"unannotated", "unspecified"}  # cells outside every annotated domain
+# domain colours that stay apart on a map, also for colour-blind readers (checked with OKLab
+# distances after simulating colour blindness). Tumour and necrosis, found in every dataset, have the
+# same colour in all of them; the other domains of a dataset take aqua and then dark grey, by size
+DOMAIN_COLORS = {"tumor": "#257de0", "cellular_tumor": "#257de0", "necrosis": "#f47230"}
+EXTRA_DOMAIN_COLORS = ["#00b894", "#4d4d4d"]
+
+
+def highlight(method):
+  """Colour of the niche shown in a panel: blue for one PCA per modality, orange for combined."""
+  return "#f47230" if method.endswith("_combined") else "#257de0"
+
+
+def read_dataset(path, index):
+  """The outline (in µm) and the ground-truth domain of every cell (Xenium) or spot (Visium) in index."""
+  sdata = sd.read_zarr(path, selection=("shapes", "tables"))
+  table = sdata.tables["table"]
+  attrs = table.uns["spatialdata_attrs"]  # region: the shapes the table annotates
+  shapes = sdata.shapes[attrs["region"]].loc[table.obs.loc[index, attrs["instance_key"]].to_numpy()]
+  # circles (Visium spots) are stored as their centre and radius
+  geometry = shapes.geometry.buffer(shapes["radius"].to_numpy()) if "radius" in shapes else shapes.geometry
+  scale = sdata.attrs.get("micrometers_per_unit", 1.0)
+  outline = gpd.GeoSeries(geometry.scale(scale, scale, origin=(0, 0)).to_numpy(), index=index)
+  return outline, table.obs.loc[index, GROUND_TRUTH].astype(str)
+
+
+# per dataset: the niche of every cell for every method (one row per cell, one column per method),
+# the outlines of the cells and their ground-truth domains
+niches, outlines, truth = {}, {}, {}
+for dataset, info in DATASETS.items():
+  niches[dataset] = pd.DataFrame({
+    method: ad.read_zarr(ROOT / f"output/python/{dataset}/{method}/prediction.anndata.zarr").obs["label_pred"].astype(int)
+    for method in METHODS
+  })
+  outlines[dataset], truth[dataset] = read_dataset(ROOT / "resources_test/common" / info["path"], niches[dataset].index)
+
+
+def size(dataset):
+  """Width and height of the dataset's map, in µm."""
+  bounds = outlines[dataset].total_bounds
+  return bounds[2:] - bounds[:2]
+
+
+def describe(dataset):
+  width, height = size(dataset)
+  return f"Every panel shows the whole map, {width:,.0f} × {height:,.0f} µm, {len(niches[dataset]):,} {DATASETS[dataset]['unit']}."
+```
+
+## Matching the niches of two methods
+
+Niche numbers are arbitrary: niche 1 of `sedr` has nothing to do with niche 1 of `sedr_combined`.
+So to compare two methods, every niche of one is paired with one niche of the other, choosing the
+pairs that share the most cells overall (Hungarian matching on the table of cell counts). The
+overlap of a pair is the fraction of the cells in either niche that are in both (Jaccard index):
+1 means the two methods found the same niche. On the Visium datasets, "cells" are spots.
+
+```{python}
+#| label: match
+def match(labels, a, b):
+  """Pair the niches of methods a and b (columns of labels); returns the pairs, best overlap first, and the counts."""
+  counts = pd.crosstab(labels[a], labels[b])
+  rows, cols = linear_sum_assignment(-counts.to_numpy())
+  pairs = pd.DataFrame({a: counts.index[rows], b: counts.columns[cols], "shared": counts.to_numpy()[rows, cols]})
+  pairs["overlap"] = pairs["shared"] / (
+    pairs[a].map(labels[a].value_counts()) + pairs[b].map(labels[b].value_counts()) - pairs["shared"]
+  )
+  return pairs.sort_values("overlap", ascending=False, ignore_index=True), counts
+```
+
+How well the niches of each method agree with the ground truth, the annotated spatial domains
+(`spatial_domain`), as adjusted Rand index (1 = the niches are the domains, 0 = no better than
+chance). Only cells inside an annotated domain count: unannotated (kidney) and unspecified
+(glioblastoma) cells are left out. Every method finds 10 niches and there are only 3 to 4 annotated
+domains, so a method that splits a domain into several niches scores below 1 even when every niche
+lies inside one domain.
+
+```{python}
+#| label: tbl-ari-truth
+ari_truth = pd.DataFrame(
+  [[adjusted_rand_score(truth[dataset][labelled], niches[dataset].loc[labelled, method])
+    for dataset in DATASETS for labelled in [~truth[dataset].isin(UNLABELLED)]] for method in METHODS],
+  index=pd.Index(METHODS, name="method"),
+  columns=[info["name"] for info in DATASETS.values()],
+)
+ari_truth.round(2)
+```
+
+How well the niches of every two methods agree over all cells, as adjusted Rand index (1 = the same
+niches, 0 = no better than chance), one heatmap per dataset. The methods are in the order of the
+maps below, by input: RNA + protein, then RNA only, then protein only; white lines separate the
+inputs.
+
+```{python}
+#| label: fig-ari
+#| column: screen-inset
+#| fig-cap: "Agreement between the niches of every two methods (adjusted Rand index over all cells)."
+method_pairs = [(a, b) for i, a in enumerate(METHODS) for b in METHODS[i + 1:]]
+ari = pd.DataFrame(
+  [[adjusted_rand_score(niches[dataset][a], niches[dataset][b]) for dataset in DATASETS] for a, b in method_pairs],
+  index=pd.MultiIndex.from_tuples(method_pairs, names=["method", "compared with"]),
+  columns=[info["name"] for info in DATASETS.values()],
+)
+
+ARI_CMAP = plt.get_cmap("Blues")  # one hue, light to dark: ARI 0 to 1
+# the positions between two inputs, counted in METHODS
+input_breaks = np.cumsum([sum(ids[i] is not None for ids in COLUMNS.values()) for i in range(len(INPUTS))])[:-1]
+
+fig, axes = plt.subplots(1, len(DATASETS), figsize=(12.5, 5.6), layout="constrained")
+for ax, name in zip(axes, ari.columns):
+  # lower triangle only: row b, column a for every pair (a, b), a before b in METHODS
+  grid = pd.DataFrame(np.nan, index=METHODS[1:], columns=METHODS[:-1])
+  for (a, b), value in ari[name].items():
+    grid.loc[b, a] = value
+  sns.heatmap(grid, ax=ax, cmap=ARI_CMAP, vmin=0, vmax=1, square=True, cbar=False,
+              linewidths=1, linecolor="white")
+  for y, b in enumerate(grid.index):
+    for x, a in enumerate(grid.columns):
+      value = grid.loc[b, a]
+      if np.isnan(value):
+        continue
+      red, green, blue, _ = ARI_CMAP(value)
+      dark = 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5
+      ax.text(x + 0.5, y + 0.5, f"{value:.2f}", ha="center", va="center", fontsize=6.5,
+              color="white" if dark else INK)
+  for position in input_breaks:
+    ax.axhline(position - 1, color="white", linewidth=5, zorder=3)  # rows start at METHODS[1]
+    ax.axvline(position, color="white", linewidth=5, zorder=3)
+  ax.set_title(name, fontsize=10, color=INK)
+  ax.tick_params(length=0, labelsize=7, labelcolor=INK_2)
+  if ax is not axes[0]:
+    ax.set_yticklabels([])
+fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize(0, 1), cmap=ARI_CMAP), ax=axes, shrink=0.5,
+             label="adjusted Rand index", pad=0.01)
+plt.show()
+```
+
+::: {.callout-note collapse="true" title="The same values as a table"}
+
+```{python}
+#| label: tbl-ari
+ari.round(2)
+```
+
+:::
+
+## All niches
+
+Every niche in its own colour, one tab per dataset, with one row per input (RNA + protein, RNA
+only, protein only) and one column per method. The combined-PCA versions of SEDR and scNiche have no
+single-modality version: with one modality there is nothing to combine, and the single-modality
+versions follow the versions with one PCA per modality (`sedr_rna` is `sedr` on RNA alone). The
+ground truth is next to the first row. In the ground truth, tumour (blue) and necrosis (orange) have the
+same colour in every dataset, the other domains of a dataset are aqua and dark grey, and cells
+outside every annotated domain are light grey. Niche colours are random (seeded, so they stay the
+same between renders). Within a dataset, the niches of every method are matched to those of `sedr`,
+and a niche gets the colour of the `sedr` niche it was matched with: the same colour in two maps
+means a matched pair, not the same niche number.
+
+```{python}
+#| label: all-niches
+def niche_colors(labels):
+  """A colour for every niche of every method: the niches matched to the same reference niche share one.
+
+  A niche without a match (when a method finds more niches than the reference) gets a colour of its own.
+  """
+  matched = {}
+  for method in METHODS:
+    pairs, _ = match(labels, method, REFERENCE)
+    matched[method] = dict(zip(pairs[method], pairs[REFERENCE]))
+  reference_niches = sorted(labels[REFERENCE].unique())
+  unmatched = [(m, n) for m in METHODS for n in sorted(labels[m].unique()) if n not in matched[m]]
+  n_colors = len(reference_niches) + len(unmatched)
+  palette = sns.color_palette("tab10" if n_colors <= 10 else "husl", n_colors)
+  palette = [palette[i] for i in np.random.default_rng(0).permutation(n_colors)]
+  reference_colors = dict(zip(reference_niches, palette))
+  extra_colors = dict(zip(unmatched, palette[len(reference_niches):]))
+  return {
+    m: {n: reference_colors[matched[m][n]] if n in matched[m] else extra_colors[(m, n)]
+        for n in sorted(labels[m].unique())}
+    for m in METHODS
+  }
+
+
+def legend_below(ax, handles, names, title, ncols):
+  ax.legend(handles, names, title=title, ncols=ncols, loc="upper center", bbox_to_anchor=(0.5, 0),
+            frameon=False, fontsize=7, title_fontsize=7, handlelength=1, handletextpad=0.4, columnspacing=0.8)
+
+
+def plot_truth(ax, dataset):
+  """The ground-truth domains of a dataset, with their names in the legend."""
+  domains = truth[dataset]
+  annotated = [d for d in domains.value_counts().index if d not in UNLABELLED]  # by size
+  others = [d for d in annotated if d.lower() not in DOMAIN_COLORS]
+  if len(others) > len(EXTRA_DOMAIN_COLORS):
+    raise ValueError(f"{dataset}: no colour for the domains {others[len(EXTRA_DOMAIN_COLORS):]}")
+  colors = {d: DOMAIN_COLORS[d.lower()] for d in annotated if d.lower() in DOMAIN_COLORS}
+  colors |= dict(zip(others, EXTRA_DOMAIN_COLORS))
+  colors = {d: colors[d] for d in annotated} | {d: OTHER for d in sorted(set(domains) & UNLABELLED)}
+  outlines[dataset].plot(ax=ax, color=domains.map(colors).tolist(), edgecolor="white", linewidth=0.1)
+  ax.set_title(f"{GROUND_TRUTH}\n{len(annotated)} domains", fontsize=8, color=INK_2)
+  ax.invert_yaxis()  # y points down, as in the images
+  ax.set_axis_off()
+  legend_below(ax, [plt.Rectangle((0, 0), 1, 1, color=c) for c in colors.values()], colors.keys(), "domain", 2)
+
+
+PANEL = 2.0  # width of one map, in inches
+
+
+def plot_all_niches(dataset):
+  """The niches of every method, one row per input and one column per method; the ground truth next to the first row."""
+  labels = niches[dataset]
+  colors = niche_colors(labels)
+  width, height = size(dataset)
+  row_height = PANEL * height / width + 1.4  # + titles and legend
+  fig = plt.figure(figsize=((1 + len(COLUMNS)) * PANEL + 0.6, len(INPUTS) * row_height), layout="constrained")
+  for i, (row, input_name) in enumerate(zip(fig.subfigures(len(INPUTS), 1, hspace=0.04), INPUTS)):
+    truth_fig, methods_fig = row.subfigures(1, 2, width_ratios=[1, len(COLUMNS)], wspace=0.03)
+    if i == 0:
+      truth_fig.suptitle("ground truth", fontsize=11, color=INK, x=0.02, ha="left")
+      plot_truth(truth_fig.subplots(), dataset)
+    methods_fig.suptitle(input_name, fontsize=11, color=INK, x=0.01, ha="left")
+    for ax, (column, ids) in zip(methods_fig.subplots(1, len(COLUMNS)), COLUMNS.items()):
+      method = ids[i]
+      if method is None:
+        ax.text(0.5, 0.5, f"{column}:\none modality,\nnothing to combine", ha="center", va="center",
+                fontsize=8, color=INK_2, transform=ax.transAxes)
+        ax.set_axis_off()
+        continue
+      outlines[dataset].plot(ax=ax, color=labels[method].map(colors[method]).tolist(), edgecolor="white", linewidth=0.1)
+      ax.set_title(f"{column}\n{method}\n{labels[method].nunique()} niches", fontsize=8, color=INK_2)
+      ax.invert_yaxis()  # y points down, as in the images
+      ax.set_axis_off()
+      handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in colors[method].values()]
+      legend_below(ax, handles, colors[method].keys(), "niche", 5)
+  plt.show()
+```
+
+:::: {.panel-tabset .column-screen-inset}
+
+### Kidney RCC
+
+`{python} describe("kidney_multimodal")`
+
+```{python}
+#| label: fig-all-niches-kidney
+#| fig-cap: "Kidney RCC: the ground truth and the niches of every method on RNA + protein, RNA only and protein only."
+plot_all_niches("kidney_multimodal")
+```
+
+### Glioblastoma ZH1007nec
+
+`{python} describe("greenwald2024_zh1007nec")`
+
+```{python}
+#| label: fig-all-niches-zh1007nec
+#| fig-cap: "Glioblastoma ZH1007nec: the ground truth and the niches of every method on RNA + protein, RNA only and protein only."
+plot_all_niches("greenwald2024_zh1007nec")
+```
+
+### Glioblastoma ZH8811Bbulk
+
+`{python} describe("greenwald2024_zh8811bbulk")`
+
+```{python}
+#| label: fig-all-niches-zh8811bbulk
+#| fig-cap: "Glioblastoma ZH8811Bbulk: the ground truth and the niches of every method on RNA + protein, RNA only and protein only."
+plot_all_niches("greenwald2024_zh8811bbulk")
+```
+
+::::
+
+## Niches, side by side
+
+For each dataset and method, its two RNA + protein versions (one PCA per modality, one combined
+PCA) compared niche by niche: one pair of matched niches per box, best-matching pair first. In each panel the cells of the niche are coloured (blue: one PCA
+per modality, orange: combined) and all other cells are grey. Below each figure, the cells per
+combination of niches: rows and columns are ordered by the matching, so the matched pairs are on the
+diagonal, and cells off the diagonal are where the two versions disagree.
+
+```{python}
+#| label: helpers
+def plot_pairs(dataset, a, b, pairs_per_row=2):
+  """One box per matched pair of niches of methods a and b, the two niches side by side."""
+  labels, cells = niches[dataset], outlines[dataset]
+  pairs, _ = match(labels, a, b)
+  width, height = size(dataset)
+  n_rows = int(np.ceil(len(pairs) / pairs_per_row))
+  fig = plt.figure(figsize=(7.5, n_rows * (1.75 * height / width + 0.6)), layout="constrained")
+  boxes = np.atleast_1d(fig.subfigures(n_rows, pairs_per_row, wspace=0.08, hspace=0.03)).ravel()
+  for box, pair in zip(boxes, pairs.itertuples(index=False)):
+    axes = box.subplots(1, 2)
+    for ax, method, niche in zip(axes, [a, b], [pair[0], pair[1]]):
+      in_niche = (labels[method] == niche).to_numpy()
+      cells.plot(ax=ax, color=np.where(in_niche, highlight(method), OTHER), edgecolor="white", linewidth=0.1)
+      ax.set_title(f"{method}\nniche {niche} · {in_niche.sum()} {DATASETS[dataset]['unit']}", fontsize=8, color=INK_2)
+      ax.invert_yaxis()  # y points down, as in the images
+      ax.set_axis_off()
+    box.suptitle(f"{pair.shared} shared · overlap {pair.overlap:.2f}", fontsize=9, color=INK)
+  for box in boxes[len(pairs):]:
+    box.set_visible(False)
+  plt.show()
+
+
+def count_table(dataset, a, b):
+  """Cells per combination of the niches of methods a and b, matched pairs on the diagonal."""
+  pairs, counts = match(niches[dataset], a, b)
+  view = counts.loc[pairs[a], pairs[b]]
+  view.index = [f"{a} {n}" for n in view.index]
+  view.columns = [f"{b} {n}" for n in view.columns]
+  return view.replace(0, "")
+```
+
+:::: {.panel-tabset}
+
+### Kidney RCC
+
+`{python} describe("kidney_multimodal")`
+
+::: {.panel-tabset}
+
+#### SEDR
+
+```{python}
+#| label: fig-niches-kidney-sedr
+#| fig-cap: "Kidney RCC: matched niches of sedr (blue) and sedr_combined (orange)."
+plot_pairs("kidney_multimodal", "sedr", "sedr_combined")
+```
+
+```{python}
+#| label: tbl-counts-kidney-sedr
+count_table("kidney_multimodal", "sedr", "sedr_combined")
+```
+
+#### scNiche
+
+```{python}
+#| label: fig-niches-kidney-scniche
+#| fig-cap: "Kidney RCC: matched niches of scniche (blue) and scniche_combined (orange)."
+plot_pairs("kidney_multimodal", "scniche", "scniche_combined")
+```
+
+```{python}
+#| label: tbl-counts-kidney-scniche
+count_table("kidney_multimodal", "scniche", "scniche_combined")
+```
+
+:::
+
+### Glioblastoma ZH1007nec
+
+`{python} describe("greenwald2024_zh1007nec")`
+
+::: {.panel-tabset}
+
+#### SEDR
+
+```{python}
+#| label: fig-niches-zh1007nec-sedr
+#| fig-cap: "Glioblastoma ZH1007nec: matched niches of sedr (blue) and sedr_combined (orange)."
+plot_pairs("greenwald2024_zh1007nec", "sedr", "sedr_combined")
+```
+
+```{python}
+#| label: tbl-counts-zh1007nec-sedr
+count_table("greenwald2024_zh1007nec", "sedr", "sedr_combined")
+```
+
+#### scNiche
+
+```{python}
+#| label: fig-niches-zh1007nec-scniche
+#| fig-cap: "Glioblastoma ZH1007nec: matched niches of scniche (blue) and scniche_combined (orange)."
+plot_pairs("greenwald2024_zh1007nec", "scniche", "scniche_combined")
+```
+
+```{python}
+#| label: tbl-counts-zh1007nec-scniche
+count_table("greenwald2024_zh1007nec", "scniche", "scniche_combined")
+```
+
+:::
+
+### Glioblastoma ZH8811Bbulk
+
+`{python} describe("greenwald2024_zh8811bbulk")`
+
+::: {.panel-tabset}
+
+#### SEDR
+
+```{python}
+#| label: fig-niches-zh8811bbulk-sedr
+#| fig-cap: "Glioblastoma ZH8811Bbulk: matched niches of sedr (blue) and sedr_combined (orange)."
+plot_pairs("greenwald2024_zh8811bbulk", "sedr", "sedr_combined")
+```
+
+```{python}
+#| label: tbl-counts-zh8811bbulk-sedr
+count_table("greenwald2024_zh8811bbulk", "sedr", "sedr_combined")
+```
+
+#### scNiche
+
+```{python}
+#| label: fig-niches-zh8811bbulk-scniche
+#| fig-cap: "Glioblastoma ZH8811Bbulk: matched niches of scniche (blue) and scniche_combined (orange)."
+plot_pairs("greenwald2024_zh8811bbulk", "scniche", "scniche_combined")
+```
+
+```{python}
+#| label: tbl-counts-zh8811bbulk-scniche
+count_table("greenwald2024_zh8811bbulk", "scniche", "scniche_combined")
+```
+
+:::
+
+::::
