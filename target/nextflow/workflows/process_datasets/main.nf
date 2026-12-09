@@ -3546,7 +3546,7 @@ meta = [
     "engine" : "native",
     "output" : "target/nextflow/workflows/process_datasets",
     "viash_version" : "0.9.7",
-    "git_commit" : "9f846f3151330ac3874652d4306e00dc0a0a7129",
+    "git_commit" : "50119478730f91ea92759be841df4f1cab6891b6",
     "git_remote" : "https://github.com/openproblems-bio/task_multimodal_niche_detection"
   },
   "package_config" : {
