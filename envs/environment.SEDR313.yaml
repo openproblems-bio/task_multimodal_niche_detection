@@ -1,0 +1,82 @@
+# SEDR + lamindb env on Python 3.13, matching the spatialdata/zarr versions of
+# environment.lamin.yaml.  macOS arm64, built 2026-12-08.
+# Supersedes environment.SEDR.yaml (python 3.11 / spatialdata 0.7.3).
+#
+#   conda env create -f environment.SEDR313.yaml
+#   conda run -n SEDR313 python -m pip install --no-deps <path to the patched SEDR clone>
+#   conda run -n SEDR313 python -m ipykernel install --user --name SEDR313 --display-name "Python (SEDR 3.13)"
+#
+# WHY SPATIALDATA AND ZARR COME FROM PIP, NOT CONDA
+#   conda-forge caps spatialdata at 0.7.3 (no 0.9.0 package at all) and zarr at 3.4.1.
+#   Matching lamin (0.9.0 / 3.4.2) is therefore only possible via pip.
+#   The python 3.11 pin of the old env was a second, independent blocker.
+#
+# WHY TORCH MUST STAY ON CONDA-FORGE
+#   Unchanged from environment.SEDR.yaml: the pip torch wheel bundles its own libomp.dylib,
+#   which collides with conda-forge's and aborts `import torch` with OMP Error #15 (exit 134).
+#   conda-forge's cpu_generic build still provides a working MPS backend on Apple Silicon
+#   (verified: torch.backends.mps.is_available() is True and a matmul runs on mps:0).
+#   Keep numpy on the conda side too -- pip must not replace it under torch.
+#
+# R / rpy2: THE SEGFAULT TRAP
+#   rpy2 3.6.9 is built against this env's R 4.5.3. If R_HOME is unset AND the env's
+#   bin is not first on PATH, rpy2 picks up the system R at
+#   /Library/Frameworks/R.framework/Resources and segfaults (exit 139) with
+#   "Error in substring(x, m + 1L) : invalid substring arguments".
+#   `conda activate SEDR313` and `conda run` are both fine. Calling the env's python
+#   directly is NOT -- which includes Jupyter kernels launched from another env, so the
+#   registered kernelspec sets R_HOME explicitly. The same latent trap exists in the old env.
+#
+# LAMINDB
+#   lamindb 2.13.0 pins anndata<=0.13.2 through lamindb-core[full], so adding it
+#   downgraded anndata 0.14.0 -> 0.13.2. That is the version lamin runs, so this env now
+#   matches environment.lamin.yaml on spatialdata, zarr AND anndata. scanpy 1.13.0 is
+#   unaffected (it needs anndata>=0.12.14); SEDR training and mclust_R re-verified after.
+#   Do NOT add the zarr-v2 extra: it pins zarr<3 and would break spatialdata.
+#   The [aws,bionty] extras warn under lamindb 2.x (both are already included by default);
+#   the form is kept because it is what the lamin docs show.
+#
+# SEDR ITSELF is not on PyPI and is not in this file: install the patched clone with
+# --no-deps (upstream commit ef48360 + the local mclust_R patches; see SEDR_fixes.md in
+# Day2-multimodal-niches). Its only declared dependency is `requests`.
+
+name: SEDR313
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.13
+  - pip
+  - ipykernel=7.4.0
+  # --- must be conda-forge, see header ---
+  - pytorch=2.15.0
+  - numpy=2.5.5
+  # --- R stack for SEDR.mclust_R() ---
+  - r-base=4.5.3
+  - r-mclust=6.1.4
+  - rpy2=3.6.9
+  # --- upstream SEDR deps available on conda-forge ---
+  - python-igraph=1.0.0
+  - leidenalg=0.12.0
+  - pip:
+    # --- pinned to match environment.lamin.yaml ---
+    - "spatialdata==0.9.0"
+    - "zarr==3.4.2"
+    - "spatialdata-plot==0.4.3"
+    # --- lamin ---
+    - "lamindb[aws,bionty]==2.13.0"
+    # --- rest of the SEDR analysis stack ---
+    - "scanpy==1.13.0"
+    - "scikit-image==0.26.0"
+    - "scikit-misc==0.5.3"
+    - "seaborn==0.13.2"
+    - "harmonypy==2.1.0"   # not packaged on conda-forge
+
+# Resolved transitively (reference, not pinned):
+#   anndata 0.13.2 | scikit-learn 1.9.1 | pandas 3.1.2
+#   dask 2026.11.0 | xarray 2026.12.0 | python 3.13.18
+#   lamindb-core 2.13.0 | lamindb-setup 1.30.0 | bionty 2.6.0
+#   boto3 1.43.117 | s3fs 2026.9.0
+#
+# Parity with environment.lamin.yaml: spatialdata 0.9.0, zarr 3.4.2, anndata 0.13.2 -- all equal.
