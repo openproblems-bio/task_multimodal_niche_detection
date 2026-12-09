@@ -1,0 +1,35 @@
+# Env for python/methods/novae_niches.py (Novae, RNA + protein niches).
+#
+#   conda env create -f envs/environment.novae.yaml
+#   conda run -n novae python python/methods/novae_niches.py --fusion concat
+#
+# Versions = the ones the script was tested with (Linux, NVIDIA GPU, CUDA 12.8 wheels; 2026-12-09).
+# The extra index serves the CUDA build of torch for Linux. On macOS or CPU-only machines delete the
+# --extra-index-url line and the "+cu128" suffix: the PyPI torch wheel is used instead (CPU is fine
+# for small crops only).
+# GPUs need compute capability >= 7.5 for these wheels (e.g. no V100).
+# The spatialdata package is not needed: the script reads the SpatialData tables with anndata.
+# The pretrained RNA weights (prism-oncology/novae-human-0, novae-mouse-0) are downloaded from
+# Hugging Face at the first run.
+name: novae
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.11.0+cu128
+      - novae==1.1.3
+      - torch-geometric==2.8.1
+      - lightning==2.6.6
+      - anndata==0.13.5
+      - zarr==3.4.2
+      - scanpy==1.12
+      - igraph==1.0.0
+      - scikit-learn==1.9.1
+      - numpy==2.5.5
+      - pandas==3.1.2
+      - scipy==1.18.1
+      - huggingface_hub==2.6.0
