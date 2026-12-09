@@ -10,9 +10,11 @@ H(domain) is how uncertain a cell's domain is when nothing is known; H(domain | 
 niche type is known. 1 = every niche type lies inside one domain; 0 = the niche types say nothing about the domains.
 Computed with sklearn.metrics.homogeneity_score, on the cells inside an annotated domain only.
 
-Homogeneity rises with the number of niche types (one type per cell scores 1), so it is only comparable at a fixed
-number. The script fails if the prediction does not have exactly --n_niches niche types (default 10), and if the
-dataset has no ground truth.
+Homogeneity rises with the number of niche types (one type per cell scores 1), so more niche types than the shared
+number would inflate it. The script fails if the prediction has more than --n_niches niche types (default 10). Fewer
+are allowed: an empty niche type adds nothing to H(domain | niche), so 4 niche types score exactly as 10 types of
+which 6 are empty, and returning fewer can only lower a method's score, never raise it. This is what lets the true
+domains (3 to 5 of them) be scored directly, at exactly 1. The script also fails if the dataset has no ground truth.
 
 Needs anndata, spatialdata and scikit-learn (e.g. envs/environment.metrics.yaml):
 
@@ -51,10 +53,11 @@ def homogeneity(domains, labels):
 
 
 def check_n_niches(labels, n_niches):
+  """At most n_niches niche types: more would inflate homogeneity; fewer can only lower it (see the module docstring)."""
   n = pd.Series(labels).nunique()
-  if n != n_niches:
-    raise ValueError(f"the prediction has {n} niche types, expected exactly {n_niches}: homogeneity is only "
-                     "comparable between methods at the same number of niche types")
+  if n > n_niches:
+    raise ValueError(f"the prediction has {n} niche types, at most {n_niches} are allowed: more niche types inflate "
+                     "homogeneity, so methods are only comparable up to the same number")
 
 
 def main():
@@ -65,7 +68,7 @@ def main():
   parser.add_argument("--prediction", required=True, help="AnnData zarr of a method, with obs 'label_pred'.")
   parser.add_argument("--output", default=None, help="Default: score_<metric>.h5ad next to the prediction.")
   parser.add_argument("--table", default="table", help="Table whose obs holds the ground truth and defines the cells.")
-  parser.add_argument("--n_niches", type=int, default=10, help="The number of niche types every method must return.")
+  parser.add_argument("--n_niches", type=int, default=10, help="The most niche types a method may return.")
   args = parser.parse_args()
   output = Path(args.output or Path(args.prediction).parent / f"score_{METRIC_ID}.h5ad")
 

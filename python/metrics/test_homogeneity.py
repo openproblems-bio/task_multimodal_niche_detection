@@ -6,7 +6,8 @@ Ten cells, 6 in domain B and 4 in domain T:
 - niches that split B into two clean pieces score 1 (splitting a domain is not an error);
 - niches that mix the domains ({B,B,B,T}, {B,B,B,T}, {T,T}) score 1 - 0.649 / 0.971 = 0.332;
 - a single niche type for all cells says nothing about the domains: 0.
-Unannotated cells are left out, and the script refuses missing ground truth and the wrong number of niche types.
+The true domains themselves (2 types here) score 1, and fewer niche types than allowed are accepted.
+Unannotated cells are left out, and the script refuses missing ground truth and more niche types than allowed.
 """
 
 import sys
@@ -44,6 +45,12 @@ def fails(f, *args):
 
 assert fails(homogeneity, np.array(["unannotated"] * 10, dtype=object), clean_split)  # no ground truth
 assert fails(homogeneity, np.array(["B"] * 10, dtype=object), clean_split)  # one domain only
-assert fails(check_n_niches, clean_split, 10)  # 3 niche types, 10 expected
+# fewer niche types than allowed are accepted: the true domains score exactly 1
+check_n_niches(truth, 10)
+assert np.isclose(homogeneity(truth, truth), 1)
+# an empty niche type changes nothing: the same labels score the same whether 10 or only 3 types are allowed
+check_n_niches(clean_split, 3)
+check_n_niches(clean_split, 10)
 check_n_niches([str(i) for i in range(10)], 10)
+assert fails(check_n_niches, [str(i) for i in range(11)], 10)  # 11 niche types, at most 10 allowed
 print("All toy checks passed")
