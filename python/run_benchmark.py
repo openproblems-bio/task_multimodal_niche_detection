@@ -44,6 +44,7 @@ DATASETS = {
   "kidney_multimodal": "resources_test/common/kidney_multimodal/kidney.crop.spatialdata.zarr",
   "greenwald2024_zh1007nec": "resources_test/common/greenwald2024_zh1007nec/greenwald2024_zh1007nec.spatialdata.zarr",
   "greenwald2024_zh8811bbulk": "resources_test/common/greenwald2024_zh8811bbulk/greenwald2024_zh8811bbulk.spatialdata.zarr",
+  "spatialglue_sim": "resources_test/common/spatialglue_sim/spatialglue_sim.spatialdata.zarr",
 }
 # method id -> its script in python/methods/, the conda env it runs in, and its arguments.
 # sedr, scniche: RNA and protein, one PCA per modality; *_combined: RNA and protein, one PCA on the
