@@ -449,9 +449,9 @@ RUN pip install --upgrade pip && \
   pip install --upgrade --no-cache-dir "scikit-learn"
 
 LABEL org.opencontainers.image.description="Companion container for running component methods logistic_regression"
-LABEL org.opencontainers.image.created="2026-12-09T15:21:36Z"
+LABEL org.opencontainers.image.created="2026-12-09T15:24:29Z"
 LABEL org.opencontainers.image.source="https://github.com/scikit-learn/scikit-learn"
-LABEL org.opencontainers.image.revision="81045347150672b3160c02df0bfff96abdfdff73"
+LABEL org.opencontainers.image.revision="27a2f441996f19dc88ebdbb5bddf1c3c7e2d04fa"
 LABEL org.opencontainers.image.version="build_main"
 
 VIASHDOCKER
