@@ -21,13 +21,22 @@ or, for some of the datasets only, name them:
 
 Every dataset gets its own folder, output/python/<dataset_id>/, with each method's
 <method_id>/prediction.anndata.zarr (method_id: sedr, sedr_combined, sedr_rna, sedr_protein, and
-the same for scniche) and niches.csv; output/python/agreement.csv has all datasets.
+the same for scniche). The niches of every method are added to that folder's niches.csv, next to those of
+SpatialLeiden and nemo (run_benchmark_spatialleiden.py, run_benchmark_nemo.py; the columns of an earlier
+run of these methods are replaced), and the adjusted Rand index of every one of these methods with every
+other column of niches.csv is added to output/python/agreement.csv (rows of earlier runs that involve
+these methods are replaced, the others are kept).
+
+kidney_multimodal_full has 465,228 cells, about 120 times as many as the crop: name the datasets to
+leave it out.
 
 There is no niche metric yet, so instead of scoring the methods this compares them with each
 other: how many niches each one finds and how large they are, and how well the niches of every two
 methods agree (adjusted Rand index).
 """
 
+import contextlib
+import fcntl
 import itertools
 import json
 import os
@@ -45,6 +54,15 @@ DATASETS = {
   "greenwald2024_zh1007nec": "resources_test/common/greenwald2024_zh1007nec/greenwald2024_zh1007nec.spatialdata.zarr",
   "greenwald2024_zh8811bbulk": "resources_test/common/greenwald2024_zh8811bbulk/greenwald2024_zh8811bbulk.spatialdata.zarr",
   "spatialglue_sim": "resources_test/common/spatialglue_sim/spatialglue_sim.spatialdata.zarr",
+  "kidney_multimodal_full": "resources_test/common/kidney_multimodal_full/kidney.spatialdata.zarr",
+  "spamosaic_lymph_node_s1": "resources_test/common/spamosaic_lymph_node_s1/spamosaic_human_lymph_node_s1.spatialdata.zarr",
+  "spamosaic_lymph_node_s2": "resources_test/common/spamosaic_lymph_node_s2/spamosaic_human_lymph_node_s2.spatialdata.zarr",
+  "spamosaic_lymph_node_s3": "resources_test/common/spamosaic_lymph_node_s3/spamosaic_human_lymph_node_s3.spatialdata.zarr",
+  "lung_multimodal": "resources_test/common/lung_multimodal/lung_multimodal.spatialdata.zarr",
+  "xenium_crc_crop_01": "resources_test/common/xenium_crc_crop_01/xenium_multimodal_crc_crop_01.spatialdata.zarr",
+  "xenium_gbm_crop_01": "resources_test/common/xenium_gbm_crop_01/xenium_multimodal_gbm_crop_01.spatialdata.zarr",
+  # not in LaminDB: made by scripts/import_xenium_maldi.py; its 'protein' table is the MALDI, put on the cells
+  "xenium_maldi_mouse_brain": "resources_test/common/xenium_maldi_mouse_brain/xenium_maldi_mouse_brain.spatialdata.zarr",
 }
 # method id -> its script in python/methods/, the conda env it runs in, and its arguments.
 # sedr, scniche: RNA and protein, one PCA per modality; *_combined: RNA and protein, one PCA on the
@@ -97,9 +115,20 @@ def run(python, script, **arguments):
   subprocess.run([python, *cmd], check=True, env=env)
 
 
+
+@contextlib.contextmanager
+def merge_lock():
+  """An exclusive lock while niches.csv or agreement.csv is read and written again: the runners of all methods add
+  to the same files, and may run at the same time."""
+  out.mkdir(parents=True, exist_ok=True)
+  with open(out / ".merge.lock", "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    yield
+
+
 pythons = {env_name: conda_python(env_name) for _, env_name, _ in METHODS.values()}
 
-agreement = []
+agreement, restarted = [], []
 for dataset_id in datasets:
   dataset, dataset_out = DATASETS[dataset_id], out / dataset_id
   print(f"\n=== {dataset_id}", flush=True)
@@ -117,33 +146,54 @@ for dataset_id in datasets:
       **arguments,
     )
 
-  # the niches of every method in one table: one row per cell, one column per method
-  niches = pd.DataFrame({
-    method_id: ad.read_zarr(dataset_out / method_id / "prediction.anndata.zarr").obs["label_pred"]
+  # the niches of every method in one table: one row per cell, one column per method, as strings (as niches.csv is read
+  # back)
+  ours = pd.DataFrame({
+    method_id: ad.read_zarr(dataset_out / method_id / "prediction.anndata.zarr").obs["label_pred"].astype(str)
     for method_id in METHODS
   })
-  if niches.isna().any().any():
+  if ours.isna().any().any():
     sys.exit(f"{dataset_id}: the methods predicted niches for different cells")
-  niches.to_csv(dataset_out / "niches.csv")
 
   summary = pd.DataFrame({
-    "n_niches": niches.nunique(),
-    "smallest_niche": niches.apply(lambda labels: labels.value_counts().min()),
-    "largest_niche": niches.apply(lambda labels: labels.value_counts().max()),
+    "n_niches": ours.nunique(),
+    "smallest_niche": ours.apply(lambda labels: labels.value_counts().min()),
+    "largest_niche": ours.apply(lambda labels: labels.value_counts().max()),
   })
   summary.index.name = "method_id"
-  print(f"\n{dataset_id}, {len(niches)} cells:\n{summary.to_string()}", flush=True)
+  print(f"\n{dataset_id}, {len(ours)} cells:\n{summary.to_string()}", flush=True)
+
+  # add them to the niches of the other methods in niches.csv, which run_benchmark.py,
+  # run_benchmark_spatialleiden.py, run_benchmark_nemo.py and run_benchmark_controls.py all write to, replacing the
+  # columns of an earlier run
+  with merge_lock():
+    niches_csv = dataset_out / "niches.csv"
+    niches = pd.read_csv(niches_csv, dtype=str, index_col=0) if niches_csv.exists() else pd.DataFrame(index=ours.index)
+    if set(niches.index) != set(ours.index):
+      print(f"WARNING: {niches_csv} has the niches of other cells (of an older version of the dataset?): it is started "
+            "anew, and the other methods have to be run again on this dataset", flush=True)
+      niches = pd.DataFrame(index=ours.index)
+      restarted.append(dataset_id)
+    niches = niches.drop(columns=[m for m in METHODS if m in niches]).join(ours)
+    niches.to_csv(niches_csv)
 
   agreement += [
     {"dataset_id": dataset_id, "method_a": a, "method_b": b, "ari": adjusted_rand_score(niches[a], niches[b])}
-    for a, b in itertools.combinations(METHODS, 2)
+    for a, b in itertools.combinations(niches.columns, 2)
+    if a in METHODS or b in METHODS
   ]
 
-# rows of datasets that this run left out are kept from earlier runs
+# rows of earlier runs are kept, except those of these methods on the datasets of this run (and all of those of a
+# dataset whose niches.csv was started anew)
 agreement = pd.DataFrame(agreement)
-if (out / "agreement.csv").exists():
-  earlier = pd.read_csv(out / "agreement.csv")
-  if "dataset_id" in earlier:
-    agreement = pd.concat([earlier[~earlier["dataset_id"].isin(datasets)], agreement], ignore_index=True)
-agreement.to_csv(out / "agreement.csv", index=False)
-print(f"\n{agreement.pivot(index=['method_a', 'method_b'], columns='dataset_id', values='ari').round(2).to_string()}")
+ours_in = lambda table: table["method_a"].isin(METHODS) | table["method_b"].isin(METHODS)
+with merge_lock():
+  if (out / "agreement.csv").exists():
+    earlier = pd.read_csv(out / "agreement.csv")
+    if "dataset_id" in earlier:
+      replaced = (earlier["dataset_id"].isin(datasets) & ours_in(earlier)) | earlier["dataset_id"].isin(restarted)
+      agreement = pd.concat([earlier[~replaced], agreement], ignore_index=True)
+  agreement.to_csv(out / "agreement.csv", index=False)
+
+printed = agreement[agreement["dataset_id"].isin(datasets) & ours_in(agreement)]
+print(f"\n{printed.pivot(index=['method_a', 'method_b'], columns='dataset_id', values='ari').round(2).to_string()}")
