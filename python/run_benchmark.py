@@ -58,6 +58,7 @@ METHODS = {
   "scniche_combined": ("scniche_combined", "scniche312", {}),
   "scniche_rna": ("scniche_single_modality", "scniche312", {"modality": "rna"}),
   "scniche_protein": ("scniche_single_modality", "scniche312", {"modality": "protein"}),
+  "spatialglue": ("spatialglue", "spatialglue", {}),
 }
 
 datasets = sys.argv[1:] or list(DATASETS)
