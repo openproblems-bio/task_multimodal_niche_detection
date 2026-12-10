@@ -6,6 +6,8 @@ from sklearn.metrics import adjusted_rand_score
 
 from neighbourhood_kmeans import neighbourhood_kmeans
 from random_labels import random_labels
+from pathway_kmeans import pathway_kmeans
+from pathway_specificity import pathway_specificity  # importable once pathway_kmeans has added python/metrics
 from true_labels import true_labels
 
 rng = np.random.default_rng(0)
@@ -40,5 +42,16 @@ labels = neighbourhood_kmeans(coords, [modality1, modality2], 2, k=15)
 ari = adjusted_rand_score(truth, labels)
 assert ari > 0.9, ari
 assert len(set(neighbourhood_kmeans(coords, [modality1, modality2], 10, k=15))) == 10
+
+# pathway k-means optimises pathway_specificity: it finds two clear pathway states, scores at least as high as the
+# true states, and beats random partitions
+states = rng.integers(2, size=1000)
+scores = rng.normal(size=(1000, 6)) + 3 * states[:, None] * (np.arange(6) < 2)
+labels = pathway_kmeans(scores, 2)
+assert adjusted_rand_score(states, labels) > 0.9
+assert pathway_specificity(scores, labels) >= pathway_specificity(scores, states.astype(str)) - 1e-9
+for _ in range(5):
+  assert pathway_specificity(scores, labels) > pathway_specificity(scores, rng.integers(2, size=1000).astype(str))
+assert len(set(pathway_kmeans(scores, 10))) == 10
 
 print("all control-method checks passed")
