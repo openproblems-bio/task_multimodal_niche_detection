@@ -17,8 +17,11 @@ No calibration inside the metric: it is rescaled between the control methods lik
 for methods that cluster on RNA (k-means on RNA alone scores near the top): other metrics have to reward spatial
 organisation.
 
-Gene sets: MSigDB Hallmark (gene_sets/, CC BY 4.0), matched by gene symbol; a pathway is used if at least
---min_genes of its genes are measured (the one parameter).
+Gene sets: the 50 MSigDB Hallmark gene sets, release 2025.1.Hs (gene_sets/h.all.v2025.1.Hs.symbols.gmt, from
+https://data.broadinstitute.org/gsea-msigdb/msigdb/release/2025.1.Hs/), matched by gene symbol; a pathway is used if
+at least --min_genes of its genes are measured (the one parameter). KEGG is not used: its terms are not open.
+Licence: CC BY 4.0 (https://www.gsea-msigdb.org/gsea/msigdb_license_terms.jsp). Please cite Subramanian, Tamayo et al.
+(2005) PNAS 102:15545 and Liberzon et al. (2015) Cell Systems 1:417.
 
     python python/metrics/pathway_specificity.py --input <dataset>.spatialdata.zarr \\
       --prediction output/python/<dataset>/<method>/prediction.anndata.zarr
