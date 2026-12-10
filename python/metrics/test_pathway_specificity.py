@@ -4,7 +4,8 @@ import numpy as np
 from scipy.stats import kruskal
 from sklearn.metrics import roc_auc_score
 
-from pathway_specificity import auroc, eta_squared, pathway_scores, pathway_specificity, rank_stats
+from pathway_specificity import (auroc, check_n_niches, epsilon_squared, pathway_scores, pathway_specificity,
+                                 rank_stats)
 
 rng = np.random.default_rng(0)
 
@@ -21,12 +22,12 @@ for t in range(4):
 S, names = pathway_scores(X, genes, gene_sets)
 assert names == ["P0", "P1", "P2", "P3", "NOISE"], names
 
-# eta^2 = Kruskal-Wallis H / (n - 1), also with ties; AUROC from the same rank sums equals sklearn's
+# epsilon^2 = Kruskal-Wallis H / (n - 1), also with ties; AUROC from the same rank sums equals sklearn's
 S_ties = np.round(S, 1)
 rank_sums, types, sizes, total = rank_stats(S_ties, truth)
 for j in range(S.shape[1]):
   h = kruskal(*(S_ties[truth == t, j] for t in types)).statistic
-  assert np.isclose(eta_squared(rank_sums, sizes, total)[j], h / (len(truth) - 1))
+  assert np.isclose(epsilon_squared(rank_sums, sizes, total)[j], h / (len(truth) - 1))
   for k, t in enumerate(types):
     assert np.isclose(auroc(rank_sums, sizes)[k, j], roc_auc_score(truth == t, S_ties[:, j]))
 
@@ -49,5 +50,24 @@ except ValueError as error:
   print(f"refused as expected: {error}")
 else:
   raise AssertionError("a single niche type should be refused")
+
+# more than n_niches niche types are refused; a pathway that is the same in every cell is dropped, not NaN
+for n_types in (10, 11):
+  try:
+    check_n_niches(rng.integers(n_types, size=500), 10)
+  except ValueError as error:
+    assert n_types == 11
+    print(f"refused as expected: {error}")
+  else:
+    assert n_types == 10
+# a pathway made of all gene-set genes is flat after the background correction (score 0 in every cell): dropped
+_, names_flat = pathway_scores(X, genes, {**gene_sets, "ALL": genes})
+assert "ALL" not in names_flat and names_flat == names
+try:
+  pathway_scores(X, genes[:-1] + [genes[0]], gene_sets)
+except ValueError as error:
+  print(f"refused as expected: {error}")
+else:
+  raise AssertionError("duplicate gene names should be refused")
 
 print("all pathway_specificity checks passed")

@@ -43,8 +43,8 @@ ari = adjusted_rand_score(truth, labels)
 assert ari > 0.9, ari
 assert len(set(neighbourhood_kmeans(coords, [modality1, modality2], 10, k=15))) == 10
 
-# pathway k-means optimises pathway_specificity: it finds two clear pathway states and beats the true labels of a
-# noisier version, and any other partition we try
+# pathway k-means optimises pathway_specificity: it finds two clear pathway states, scores at least as high as the
+# true states, and beats random partitions
 states = rng.integers(2, size=1000)
 scores = rng.normal(size=(1000, 6)) + 3 * states[:, None] * (np.arange(6) < 2)
 labels = pathway_kmeans(scores, 2)
