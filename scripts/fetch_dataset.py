@@ -1,7 +1,8 @@
 """Download the datasets from LaminDB to resources_test/common/<dataset_id>/, where process_dataset picks them up.
 
 A dataset that is already there is replaced, so running the script again also updates a dataset
-to the version pinned in DATASETS.
+to the version given in DATASETS: the version a full uid pins, or, for a 16-character uid, the
+latest version (the glioblastoma samples, which are still updated). The version fetched is printed.
 
 A dataset that does not follow the conventions of the others is prepared on the way (see PREPARE),
 so that every dataset has its RNA in the table 'table' and its protein in the table 'protein', on the
@@ -37,8 +38,13 @@ PRIVATE = "openproblems-bio/private"
 # alone would get whichever version is the latest
 DATASETS = {
   "kidney_multimodal": ("Bt2CAJ8H4ZpqR6tE0003", "kidney.crop.spatialdata.zarr"),
-  "greenwald2024_zh1007nec": ("V2jdJjT5qjg7nYSF0001", "greenwald2024_zh1007nec.spatialdata.zarr"),
-  "greenwald2024_zh8811bbulk": ("1lyGqrGnCyfpPgey0000", "greenwald2024_zh8811bbulk.spatialdata.zarr"),
+  # glioblastoma, Visium RNA + CODEX protein on adjacent sections (Greenwald et al. 2024): the latest
+  # version of each sample. zh1007inf has no hypoxia scores (not spatially structured in both modalities)
+  "greenwald2024_zh1007nec": ("V2jdJjT5qjg7nYSF", "greenwald2024_zh1007nec.spatialdata.zarr"),
+  "greenwald2024_zh1007inf": ("T6l6N9XFcxj3qRa4", "greenwald2024_zh1007inf.spatialdata.zarr"),
+  "greenwald2024_zh8811bbulk": ("1lyGqrGnCyfpPgey", "greenwald2024_zh8811bbulk.spatialdata.zarr"),
+  "greenwald2024_zh916t1": ("PnMW7NAyjEUSVrtR", "greenwald2024_zh916t1.spatialdata.zarr"),
+  "greenwald2024_zh881t1": ("0kD8cl0ZYc4Yjiac", "greenwald2024_zh881t1.spatialdata.zarr"),
   # simulated RNA + protein (ADT) spots with 5 domains, from SpatialGlue (Long et al. 2024)
   "spatialglue_sim": ("POOok19WJE97R4Kn0000", "spatialglue_sim.spatialdata.zarr"),
   # the whole section of which kidney_multimodal is a crop: 465,228 cells
