@@ -10,7 +10,7 @@ Needs the spatialglue conda env (envs/environment.spatialglue.yaml):
     conda run -n spatialglue python python/methods/spatialglue.py
 """
 
-import argparse
+import argparse 
 from pathlib import Path
 
 import anndata as ad
